@@ -1,10 +1,22 @@
 import type { EnvironmentId, PullRequestAction } from "@t3tools/contracts";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
-import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lucide-react";
+import {
+  CornerDownRightIcon,
+  EyeIcon,
+  LayersIcon,
+  PenLineIcon,
+  UsersIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { useMessages } from "gt-react";
 import { Fragment, useDeferredValue, type RefCallback } from "react";
 
 import { cn } from "~/lib/utils";
+import {
+  nestPullRequestBranches,
+  pullRequestBranchKey,
+  type PullRequestBranchPlace,
+} from "./pullRequestBranchStack.logic";
 import { Separator } from "../ui/separator";
 import {
   pullRequestEntryKey,
@@ -25,6 +37,9 @@ const GROUP_ICONS: Record<string, LucideIcon> = {
 
 const MATCHED_ELSEWHERE_SCORE = 10;
 const FIRST_PAINT_ROWS = 24;
+/** Each costs the host several requests, so only the rows at the top read them. */
+const ROW_SUMMARY_LIMIT = 12;
+const DEPTH_CLASSES = ["", "pl-3", "pl-9", "pl-15"] as const;
 
 function firstPaintGroups<Group extends { entries: ReadonlyArray<unknown> }>(
   groups: ReadonlyArray<Group>,
@@ -56,8 +71,27 @@ function PullRequestGroupHeader({
   );
 }
 
+/** Open rows whose host lists neither checks nor conflicts. */
+function rowsReadingSummaries(
+  groups: ReadonlyArray<PullRequestGroup<EnvironmentPullRequestEntry>>,
+): ReadonlySet<string> {
+  return new Set(
+    groups
+      .flatMap((group) => group.entries)
+      .filter(
+        (entry) =>
+          entry.provider === "bitbucket" &&
+          entry.state === "open" &&
+          entry.checksState === undefined,
+      )
+      .slice(0, ROW_SUMMARY_LIMIT)
+      .map(pullRequestEntryKey),
+  );
+}
+
 export function PullRequestListGroups({
   groups,
+  branchPlaces,
   environmentLabels,
   query,
   selected,
@@ -72,6 +106,7 @@ export function PullRequestListGroups({
   onCloseSweepStart,
 }: {
   groups: ReadonlyArray<PullRequestGroup<EnvironmentPullRequestEntry>>;
+  branchPlaces: ReadonlyMap<string, PullRequestBranchPlace>;
   /** Only when rows come from more than one server, so each says which. */
   environmentLabels: ReadonlyMap<EnvironmentId, string> | null;
   query: string;
@@ -94,6 +129,7 @@ export function PullRequestListGroups({
   // Every row mounts tooltips and actions; painting a first screenful before the rest keeps
   // opening the page from blocking on the whole list.
   const shownGroups = useDeferredValue(groups, firstPaintGroups(groups));
+  const readingSummaries = rowsReadingSummaries(groups);
   const counts = new Map(groups.map((group) => [group.key, group.entries.length]));
   return (
     <PullRequestSpeedModeProvider>
@@ -106,37 +142,57 @@ export function PullRequestListGroups({
                 count={counts.get(group.key) ?? group.entries.length}
               />
             ) : null}
-            {group.entries.map((entry, index) => {
+            {(query.length > 0
+              ? group.entries.map((entry) => ({ entry, depth: 0 }))
+              : nestPullRequestBranches(group.entries, branchPlaces)
+            ).map(({ entry, depth }, index) => {
               const entryKey = pullRequestEntryKey(entry);
               const environmentLabel = environmentLabels?.get(entry.environmentId);
               return (
                 <Fragment key={entryKey}>
                   {index > 0 ? <Separator /> : null}
-                  <PullRequestRow
-                    statsKey={entryKey}
-                    statsRef={statsRef}
-                    entry={entry}
-                    showProjectTitle
-                    showProvider={showProvider}
-                    {...(environmentLabel !== undefined ? { environmentLabel } : {})}
-                    matchedElsewhere={
-                      query.length > 0 &&
-                      scorePullRequestMatch(entry, query) <= MATCHED_ELSEWHERE_SCORE
-                    }
-                    selected={
-                      selected?.environmentId === entry.environmentId &&
-                      selected.repository === entry.repository &&
-                      selected.host?.toLowerCase() === entry.host.toLowerCase() &&
-                      selected.number === entry.number
-                    }
-                    onSelect={onSelect}
-                    onIntent={onIntent}
-                    hostActions={hostActionsOf(entry)}
-                    onActed={onActed}
-                    closing={closingKeys.has(entryKey)}
-                    sweeping={sweepingKeys.has(entryKey)}
-                    onCloseSweepStart={onCloseSweepStart}
-                  />
+                  <div
+                    className={cn(
+                      "flex items-center",
+                      DEPTH_CLASSES[Math.min(depth, DEPTH_CLASSES.length - 1)],
+                    )}
+                  >
+                    {depth > 0 ? (
+                      <CornerDownRightIcon
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-muted-foreground/50"
+                      />
+                    ) : null}
+                    <div className="min-w-0 flex-1">
+                      <PullRequestRow
+                        branchPlace={branchPlaces.get(pullRequestBranchKey(entry))}
+                        readsSummary={readingSummaries.has(entryKey)}
+                        statsKey={entryKey}
+                        statsRef={statsRef}
+                        entry={entry}
+                        showProjectTitle
+                        showProvider={showProvider}
+                        {...(environmentLabel !== undefined ? { environmentLabel } : {})}
+                        matchedElsewhere={
+                          query.length > 0 &&
+                          scorePullRequestMatch(entry, query) <= MATCHED_ELSEWHERE_SCORE
+                        }
+                        selected={
+                          selected?.environmentId === entry.environmentId &&
+                          selected.repository === entry.repository &&
+                          selected.host?.toLowerCase() === entry.host.toLowerCase() &&
+                          selected.number === entry.number
+                        }
+                        onSelect={onSelect}
+                        onIntent={onIntent}
+                        hostActions={hostActionsOf(entry)}
+                        onActed={onActed}
+                        closing={closingKeys.has(entryKey)}
+                        sweeping={sweepingKeys.has(entryKey)}
+                        onCloseSweepStart={onCloseSweepStart}
+                      />
+                    </div>
+                  </div>
                 </Fragment>
               );
             })}

@@ -2,10 +2,12 @@ import type { PullRequestAction } from "@t3tools/contracts";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { T, useMessages } from "gt-react";
+import { T, useMessages, Var } from "gt-react";
 import { EyeIcon, SearchIcon, type LucideIcon } from "lucide-react";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestStackPopover } from "./PullRequestStackPopover";
+import { PullRequestBranchStackMenu } from "./PullRequestBranchStack";
+import type { PullRequestBranchPlace } from "./pullRequestBranchStack.logic";
 import {
   PullRequestSpeedActions,
   type PullRequestSpeedActionResult,
@@ -14,6 +16,9 @@ import { memo, type ReactNode, type RefCallback } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { pullRequestRowSummary } from "~/state/pullRequests";
+import { useEnvironmentQueryData } from "~/state/query";
+import { Badge } from "../ui/badge";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
@@ -91,11 +96,15 @@ function PullRequestRowStatusWord({
 }
 
 /**
- * What an open pull request waits on, in words: failing checks first, then conflicts, requested
- * changes, a draft, your review, running checks, a missing review, and last ready or passing.
+ * The next step for an open pull request, in words: failing checks first, then conflicts, requested
+ * changes, a draft, your review, running checks, a missing review, and last the merge.
  * Null when there is nothing to say, so the row keeps its time-only layout.
  */
-function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: MessageResolver) {
+function pullRequestRowStatus(
+  entry: EnvironmentPullRequestEntry,
+  resolve: MessageResolver,
+  { waiting, hasNoChecks }: { readonly waiting: boolean; readonly hasNoChecks: boolean },
+) {
   if (entry.state !== "open") return null;
   const checks = (label: ReactNode) =>
     entry.checksState === undefined ? null : (
@@ -109,7 +118,7 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
         label={<span className="truncate">{label}</span>}
       />
     );
-  if (entry.checksState === "failing") return checks(<T>Checks failing</T>);
+  if (entry.checksState === "failing") return checks(<T>Next: fix the build</T>);
   // A draft's conflict outranks the draft here; the shared resolver hides it for other callers.
   const conflict = resolvePullRequestConflict({ ...entry, isDraft: false }, resolve);
   if (conflict) {
@@ -119,7 +128,9 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
         label={conflict.label}
       >
         <conflict.Icon aria-hidden className={cn("size-3 shrink-0", conflict.toneClassName)} />
-        <span className="truncate">{conflict.label}</span>
+        <span className="truncate">
+          <T>Next: resolve conflicts</T>
+        </span>
       </SharedTooltipTrigger>
     );
   }
@@ -128,7 +139,7 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
   if (review && entry.reviewDecision === "changes-requested") {
     return (
       <PullRequestRowStatusWord Icon={review.Icon} toneClassName={review.toneClassName}>
-        {resolve(review.label)}
+        <T>Next: address the review</T>
       </PullRequestRowStatusWord>
     );
   }
@@ -136,35 +147,42 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
     const draft = resolvePullRequestState(entry, resolve);
     return (
       <PullRequestRowStatusWord Icon={draft.Icon} toneClassName={draft.toneClassName}>
-        {draft.label}
+        <T>Next: finish the draft</T>
       </PullRequestRowStatusWord>
     );
   }
   if (entry.viewerReviewRequested) {
     return (
       <PullRequestRowStatusWord Icon={EyeIcon}>
-        <T>Your review</T>
+        <T>Next: your review</T>
       </PullRequestRowStatusWord>
     );
   }
-  if (entry.checksState === "pending") return checks(<T>Checks running</T>);
+  if (entry.checksState === "pending") return checks(<T>Next: wait for the build</T>);
   if (review && entry.reviewDecision === "review-required") {
     return (
       <PullRequestRowStatusWord Icon={review.Icon} toneClassName={review.toneClassName}>
-        <T>Review required</T>
+        <T>Next: get a review</T>
       </PullRequestRowStatusWord>
     );
   }
   if (review && entry.reviewDecision === "approved") {
+    // The label next to the number already says what an approved pull request waits for.
+    const next = waiting ? resolve(review.label) : <T>Next: merge</T>;
     return (
-      checks(<T>Ready to merge</T>) ?? (
+      checks(next) ?? (
         <PullRequestRowStatusWord Icon={review.Icon} toneClassName={review.toneClassName}>
-          {resolve(review.label)}
+          {next}
         </PullRequestRowStatusWord>
       )
     );
   }
-  return checks(<T>Checks passing</T>);
+  const next = waiting ? <T>Next: get a review</T> : <T>Next: review and merge</T>;
+  return hasNoChecks ? (
+    <PullRequestRowStatusWord Icon={EyeIcon}>{next}</PullRequestRowStatusWord>
+  ) : (
+    checks(next)
+  );
 }
 
 export type PullRequestRowTarget = Pick<
@@ -173,7 +191,9 @@ export type PullRequestRowTarget = Pick<
 >;
 
 function PullRequestRowImpl({
-  entry,
+  entry: listed,
+  branchPlace,
+  readsSummary = false,
   selected,
   showProjectTitle,
   showProvider,
@@ -190,6 +210,9 @@ function PullRequestRowImpl({
   onCloseSweepStart,
 }: {
   entry: EnvironmentPullRequestEntry;
+  branchPlace?: PullRequestBranchPlace | undefined;
+  /** The host's listing left out checks and conflicts, so the row asks for them. */
+  readsSummary?: boolean;
   selected: boolean;
   showProjectTitle: boolean;
   showProvider: boolean;
@@ -208,6 +231,29 @@ function PullRequestRowImpl({
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
   const m = useMessages();
+  const summary = useEnvironmentQueryData(
+    readsSummary
+      ? pullRequestRowSummary({
+          environmentId: listed.environmentId,
+          input: {
+            projectId: listed.projectId,
+            host: listed.host,
+            repository: listed.repository,
+            number: listed.number,
+          },
+        })
+      : null,
+  );
+  const entry =
+    summary === null
+      ? listed
+      : {
+          ...listed,
+          ...(summary.checksState ? { checksState: summary.checksState } : {}),
+          ...(listed.mergeability === "unknown" && summary.mergeability !== undefined
+            ? { mergeability: summary.mergeability }
+            : {}),
+        };
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
   const resolve = useMessages();
   return (
@@ -263,8 +309,27 @@ function PullRequestRowImpl({
           }
           title={entry.title}
           signals={
-            entry.visibility === "private" ? (
-              <PullRequestPrivateMark className="size-3 text-muted-foreground" />
+            entry.visibility === "private" || branchPlace?.parent || branchPlace?.unknownBase ? (
+              <>
+                {entry.visibility === "private" ? (
+                  <PullRequestPrivateMark className="size-3 text-muted-foreground" />
+                ) : null}
+                {branchPlace?.parent ? (
+                  <Badge size="sm" variant="warning">
+                    <T>
+                      Waiting for #<Var>{branchPlace.parent.number}</Var>
+                    </T>
+                  </Badge>
+                ) : branchPlace?.unknownBase ? (
+                  <Badge size="sm" variant="secondary" className="max-w-48">
+                    <span className="truncate">
+                      <T>
+                        Builds on <Var>{branchPlace.unknownBase}</Var>
+                      </T>
+                    </span>
+                  </Badge>
+                ) : null}
+              </>
             ) : null
           }
           status={
@@ -279,6 +344,19 @@ function PullRequestRowImpl({
                     number: entry.number,
                   }}
                   membership={entry.stack}
+                  onSelect={(target) =>
+                    onSelect({ ...target, host: entry.host, environmentId: entry.environmentId })
+                  }
+                />
+              ) : branchPlace ? (
+                <PullRequestBranchStackMenu
+                  place={branchPlace}
+                  reference={{
+                    projectId: entry.projectId,
+                    host: entry.host,
+                    repository: entry.repository,
+                    number: entry.number,
+                  }}
                   onSelect={(target) =>
                     onSelect({ ...target, host: entry.host, environmentId: entry.environmentId })
                   }
@@ -341,7 +419,10 @@ function PullRequestRowImpl({
               {entry.labels.length > 0 ? <PullRequestRowLabels labels={entry.labels} /> : null}
             </>
           }
-          metaStatus={pullRequestRowStatus(entry, resolve)}
+          metaStatus={pullRequestRowStatus(entry, resolve, {
+            waiting: branchPlace?.parent !== undefined,
+            hasNoChecks: summary?.checksState === null,
+          })}
           updatedAt={entry.updatedAt}
           layout="page"
         />

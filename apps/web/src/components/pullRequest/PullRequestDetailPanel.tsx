@@ -124,6 +124,8 @@ import {
   PullRequestResolveConflictsButton,
 } from "./PullRequestDetailActions";
 import { PullRequestBaseBranch } from "./PullRequestBaseBranch";
+import { PullRequestBranchStackLine } from "./PullRequestBranchStack";
+import type { PullRequestBranchPlace } from "./pullRequestBranchStack.logic";
 import { PullRequestDetailCrumbs } from "./PullRequestDetailCrumbs";
 import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
@@ -407,6 +409,7 @@ export function PullRequestDetailPanel({
   threadRef = null,
   reference: requestedReference,
   listEntry = null,
+  branchPlace,
   refreshToken: forcedRefreshToken = 0,
   tabOnPage = false,
   onActed,
@@ -428,6 +431,8 @@ export function PullRequestDetailPanel({
   threadRef?: ScopedThreadRef | null;
   reference: PullRequestRef;
   listEntry?: PullRequestListEntry | null;
+  /** Known only next to a list that holds the pull requests around this one. */
+  branchPlace?: PullRequestBranchPlace | undefined;
   refreshToken?: number;
   /**
    * The pull requests page's panel: its tab lives in the guide run store, where a review guide
@@ -1896,6 +1901,13 @@ export function PullRequestDetailPanel({
                   onApproved={refreshDetail}
                 />
               ) : null}
+              {!nativeStack && branchPlace?.parent && primaryAction === "merge" ? (
+                <span className="text-xs text-muted-foreground">
+                  <T>
+                    Merge #<Var>{branchPlace.parent.number}</Var> first
+                  </T>
+                </span>
+              ) : null}
               <PullRequestPrimaryAction
                 mergeBlockedReason={mergeBlockedReason}
                 pullRequestKey={pullRequestKey}
@@ -1979,6 +1991,13 @@ export function PullRequestDetailPanel({
             </Button>
           ) : null}
         </div>
+        {detail?.state === "open" && !nativeStack && branchPlace ? (
+          <PullRequestBranchStackLine
+            place={branchPlace}
+            reference={reference}
+            onSelect={onSelectPullRequest}
+          />
+        ) : null}
 
         <div
           className={cn(

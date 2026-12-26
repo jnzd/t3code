@@ -91,6 +91,7 @@ import {
 } from "./pullRequestListOptions";
 import { PullRequestsColumn } from "./PullRequestsColumn";
 import { PullRequestListGroups } from "./PullRequestListGroups";
+import { pullRequestBranchKey } from "./pullRequestBranchStack.logic";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import {
@@ -1042,6 +1043,7 @@ export function PullRequestsPage() {
   const {
     hostEntries,
     displayGroups,
+    branchPlaces,
     shownCount,
     hostActionsOf,
     closeSweepRows,
@@ -1054,6 +1056,13 @@ export function PullRequestsPage() {
     hostScopeKey: `${environmentKey}:${scopedProject ? pullRequestProjectKey(scopedProject) : (scopedProjectId ?? "")}`,
     expectedHosts,
     groups,
+    loaded: [
+      ...(listData?.entries ?? []),
+      ...(baselineQuery.data?.entries ?? []),
+      ...(authoredQuery.data?.entries ?? []),
+      ...(reviewingQuery.data?.entries ?? []),
+      ...(facetQuery.data?.entries ?? []),
+    ],
     statsByRow,
     overrides,
     state: search.state,
@@ -1406,6 +1415,7 @@ export function PullRequestsPage() {
       ) : (
         <PullRequestListGroups
           groups={displayGroups}
+          branchPlaces={branchPlaces}
           environmentLabels={capableEnvironments.length > 1 ? environmentLabels : null}
           query={typedParsed.text}
           selected={selected}
@@ -1774,6 +1784,17 @@ export function PullRequestsPage() {
                 ...renderedPullRequestSurface,
                 projectId: renderedPullRequestSurface.projectId as ProjectId,
               })}
+              branchPlace={
+                renderedPullRequestSurface.host === undefined
+                  ? undefined
+                  : branchPlaces.get(
+                      pullRequestBranchKey({
+                        host: renderedPullRequestSurface.host,
+                        repository: renderedPullRequestSurface.repository,
+                        number: renderedPullRequestSurface.number,
+                      }),
+                    )
+              }
               listEntry={
                 listedPullRequestsBySurface.get(
                   pullRequestListEntryId(renderedPullRequestSurface),

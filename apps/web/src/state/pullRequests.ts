@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-list-merge";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -25,6 +26,7 @@ import {
   PullRequestListResult,
   PullRequestOperationError,
   PullRequestUnavailableError,
+  WS_METHODS,
   type EnvironmentId,
   type ProjectId,
   type PullRequestChecksState,
@@ -594,6 +596,29 @@ export const linkedPullRequestDetailAtom = createLinkedPullRequestSummaryAtomFam
       ),
     ),
 );
+
+/**
+ * What a list row lacks where the host's listing names no checks or conflicts. Bitbucket counts
+ * requests per hour, so this is reread far less often than a pull request that is open.
+ */
+export const pullRequestRowSummary = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "web-pull-requests:row-summary",
+  tag: WS_METHODS.pullRequestsSummary,
+  staleTimeMs: 5 * 60_000,
+  refreshIntervalMs: 5 * 60_000,
+  idleTtlMs: 5 * 60_000,
+  refreshTrigger: ({ environmentId, input }) =>
+    pullRequestEnvironment.refreshesForRef({ environmentId, input }),
+  onAnswer: ({ environmentId, input }, summary, registry) =>
+    Effect.map(Clock.currentTimeMillis, (observedAt) =>
+      observePullRequestSummary(
+        registry,
+        checkoutObservationKey(registry, environmentId, input),
+        summary,
+        observedAt,
+      ),
+    ),
+});
 
 export function threadPullRequestLinkToSummary(
   link: ThreadPullRequestLink,

@@ -43,6 +43,7 @@ import {
   type PullRequestGroup,
   type PullRequestListOverride,
 } from "./pullRequestList.logic";
+import { nestPullRequestBranches, pullRequestBranchPlaces } from "./pullRequestBranchStack.logic";
 import type { PullRequestExpectedHost } from "./PullRequestListFilters";
 import type { PullRequestListPreferences, PullRequestListSort } from "./pullRequestListPreferences";
 import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
@@ -279,6 +280,7 @@ export function usePullRequestDisplayGroups({
   hostScopeKey,
   expectedHosts,
   groups,
+  loaded,
   statsByRow,
   overrides,
   state,
@@ -295,6 +297,8 @@ export function usePullRequestDisplayGroups({
   hostScopeKey: string;
   expectedHosts: ReturnType<typeof usePullRequestScope>["expectedHosts"];
   groups: ReadonlyArray<PullRequestGroup<EnvironmentPullRequestEntry>>;
+  /** Every row read, shown or not: a hidden pull request can still have to merge first. */
+  loaded: ReadonlyArray<EnvironmentPullRequestEntry>;
   statsByRow: PullRequestDiffStats;
   overrides: ReadonlyMap<string, PullRequestListOverride>;
   state: PullRequestListState;
@@ -332,7 +336,7 @@ export function usePullRequestDisplayGroups({
   const { hosts, refined } = sameScope ? hostsState : { hosts: [], refined: undefined };
   const hostEntries =
     sameScope && hostsState.complete ? hosts : mergePullRequestHosts(expectedHosts, hosts, refined);
-  const displayGroups = (() => {
+  const sortedGroups = (() => {
     const enriched = groups.map((group) => {
       const overridden = applyPullRequestOverrides(
         group.entries.map((entry) => withDiffStat(entry, statsByRow)),
@@ -366,6 +370,18 @@ export function usePullRequestDisplayGroups({
       involvement,
     );
   })();
+  const branchPlaces = pullRequestBranchPlaces([
+    ...sortedGroups.flatMap((group) => group.entries),
+    ...applyPullRequestOverrides(loaded, overrides, pullRequestEntryKey, "open"),
+  ]);
+  // A search ranks its matches, so it keeps its own order.
+  const displayGroups =
+    text.trim().length > 0
+      ? sortedGroups
+      : sortedGroups.map((group) => ({
+          ...group,
+          entries: nestPullRequestBranches(group.entries, branchPlaces).map(({ entry }) => entry),
+        }));
   const shownCount = displayGroups.reduce((count, group) => count + group.entries.length, 0);
   const hostActionsOf = pullRequestHostActions(hosts);
   const closeSweepRows = new Map(
@@ -384,6 +400,7 @@ export function usePullRequestDisplayGroups({
   return {
     hostEntries,
     displayGroups,
+    branchPlaces,
     shownCount,
     hostActionsOf,
     closeSweepRows,
