@@ -182,6 +182,7 @@ import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { useDismissThreadQuestion } from "../state/threadQuestion";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -3329,6 +3330,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const threadQuestions = useDismissThreadQuestion();
   const handleThreadContextMenu = useStableCallback(
     (
       threadRef: ScopedThreadRef,
@@ -3415,6 +3417,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 },
                 snoozePresets,
                 confirmsDelete: confirmThreadDelete,
+                asksYou: !isSettled && !isSnoozed && threadQuestions.asksNow(thread),
               },
               messages,
             ),
@@ -3517,6 +3520,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
           case "mark-unread":
             markThreadUnread(threadRef);
+            return;
+          case "needs-no-answer":
+            threadQuestions.dismiss(thread);
             return;
           case "copy-path":
             if (!threadWorkspacePath) {

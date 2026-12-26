@@ -11,6 +11,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { useThreadQuestion } from "~/state/threadQuestion";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
@@ -62,6 +63,7 @@ import {
   Undo2Icon,
   UnplugIcon,
   XIcon,
+  MessageCircleQuestionMarkIcon,
 } from "lucide-react";
 import {
   memo,
@@ -1061,6 +1063,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   // A preview row draws from its thread alone: its sample checkouts and links don't exist.
   const leaseLiveStatus = leased && !props.preview;
+  const question = useThreadQuestion(
+    thread,
+    leaseLiveStatus && variantAction !== "unsettle" && variantAction !== "unsnooze",
+  );
   const { revealRef } = props;
   const rowRef = (row: HTMLElement | null) => {
     const stopReveal = row === null ? undefined : revealRef?.(row, threadKey);
@@ -1362,7 +1368,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
+    statusLabel: pendingSync
+      ? gt`Pending`
+      : (topStatus?.label ?? (question === null ? null : gt`Asks you`)),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1509,6 +1517,23 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <SquarePenIcon aria-hidden className={draftPenClassName} />
     </SharedTooltipTrigger>
   ) : null;
+  // Quieter than a status: it is a guess from the reply's wording, not something the agent reported.
+  const questionIndicator =
+    question === null ? null : (
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={gt`Asks you`}
+            data-testid={`sidebar-question-${thread.id}`}
+            className="inline-flex shrink-0 items-center"
+          />
+        }
+        label={question}
+      >
+        <MessageCircleQuestionMarkIcon aria-hidden className="size-3.5 text-muted-foreground" />
+      </SharedTooltipTrigger>
+    );
   const showPin =
     props.isPinned && (!sortable?.isDragging || (props.dragOverPinned && props.dropVerb === null));
   const pinIndicator = showPin ? (
@@ -1730,6 +1755,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return (
           <>
             {title}
+            {questionIndicator}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -2002,6 +2028,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {outline ? projectFavicon : null}
             {draftIndicator}
             {title}
+            {questionIndicator}
             {outline ? (
               // The title keeps most of the line: a long machine name truncates first.
               <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">
